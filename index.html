@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PrimeAthletix</title>
+<meta name="theme-color" content="#10243e">
+<link rel="manifest" href="./manifest.webmanifest" vite-ignore>
+<link rel="apple-touch-icon" href="./icon-192.png" vite-ignore>
+<link rel="stylesheet" href="/src/style.css">
+</head><body>
+<header><h1>PrimeAthletix</h1><nav><button data-tab="ex">Exercises</button><button data-tab="cl">Clients</button></nav></header>
+<section id="ex">
+ <div id="viewer" hidden>
+  <canvas id="stage" aria-label="3D exercise"></canvas>
+  <h2 id="name"></h2>
+  <div class="row"><button id="play">Pause</button><button id="slow">Slow motion</button><button id="sex">Female body</button></div>
+  <div class="row" id="mistakes"></div>
+  <div class="row"><button id="log" class="main">Log for a client</button><button id="close">Close</button></div>
+ </div>
+ <input id="search" type="search" placeholder="Search exercises" aria-label="Search exercises">
+ <div class="row"><select id="muscle" aria-label="Muscle"><option value="">All muscles</option></select><button id="custom">Add custom exercise</button></div>
+ <ul id="list"></ul>
+</section>
+<section id="cl" hidden></section>
+<footer><p><a href="./LICENSE.txt" vite-ignore>Licence: MIT, © 2026 Mustafa Cihat Aykaş</a>. <a href="./equipment/gym3d-LICENSE.txt" vite-ignore>Gym equipment: gym3d, MIT</a>.</p><p>Made with ❤️ by Sayan</p></footer>
+<script type="module" src="/src/main.ts"></script>
+</body></html>
