@@ -1,193 +1,151 @@
 import { ExercisePlayer, type Mistake, type Sex } from './player'
 
-interface Exercise {
-  id: string
-  name: string
-  fps: number
-  frames: number
-  /** In the order of the clip. The hardest working muscle has a share of 1. */
-  muscles: { name: string; share: number }[]
-  mistakes: (Mistake & { label: string })[]
-}
+interface Exercise { id: string; name: string; muscles: { name: string; share: number }[]; mistakes: (Mistake & { label: string })[]; custom?: boolean }
+interface Set_ { reps: string; load: string; rpe: string }
+interface Entry { date: string; name: string; sets: Set_[] }
+interface Client { id: string; name: string; log: Entry[] }
+interface Data { clients: Client[]; custom: Exercise[] }
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const time = $<HTMLInputElement>('time')
-const search = $<HTMLInputElement>('search')
-const filter = $<HTMLSelectElement>('muscle')
-const message = $('message')
+const KEY = 'primeathletix'
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+let data: Data = { clients: [], custom: [] }
+try { data = JSON.parse(localStorage.getItem(KEY) ?? '') as Data } catch { /* first visit */ }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)) } catch { alert('Could not save. Check phone storage.') } }
 
-let exercises: Exercise[] = []
-let shown: Exercise[] = []
+let library: Exercise[] = []
 let current: Exercise | undefined
+let client: Client | undefined
 let sex: Sex = 'male'
-let muscle = 0
-let mistake: Mistake | null = null
-let wrong = false
+let player: ExercisePlayer | undefined
+const all = () => [...data.custom, ...library]
+const today = () => new Date().toLocaleDateString('en-CA')
 
-const player = new ExercisePlayer($<HTMLCanvasElement>('stage'), {
-  data: import.meta.env.BASE_URL,
-  onFrame(frame) {
-    time.value = String(frame)
-    time.style.setProperty('--at', `${(100 * frame) / Math.max(1, player.frames - 1)}%`)
-    $('frame').textContent = `${frame + 1} / ${player.frames}`
-  },
-  onMuscle: (hit) => pickMuscle(hit === muscle ? 0 : hit),
-})
-
-function say(text: string) {
-  message.textContent = text
-  message.hidden = !text
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', props: Record<string, unknown> = {}): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  Object.assign(node, { textContent: text }, props)
+  return node
+}
+const button = (text: string, onclick: () => void, className = '') => el('button', text, { onclick, className })
+function row(className: string, ...children: (Node | string)[]) {
+  const d = el('div', '', { className }); d.append(...children); return d
 }
 
-function chip(text: string, onclick: () => void) {
-  const button = document.createElement('button')
-  button.textContent = text
-  button.onclick = onclick
-  return button
+function tab(name: string) {
+  for (const id of ['ex', 'cl']) $(id).hidden = id !== name
+  for (const b of document.querySelectorAll<HTMLElement>('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name))
+  if (name === 'cl') drawClients()
 }
 
-function pickMuscle(index: number) {
-  muscle = index
-  player.select(index)
-  press()
+function drawList() {
+  const q = $<HTMLInputElement>('search').value.toLowerCase()
+  const m = $<HTMLSelectElement>('muscle').value
+  const shown = all().filter((e) => e.name.toLowerCase().includes(q) && (!m || e.muscles.some((x) => x.name === m)))
+  $('list').replaceChildren(...shown.map((e) => {
+    const li = el('li'); li.append(button(e.custom ? `${e.name} (custom)` : e.name, () => void open(e))); return li
+  }))
 }
 
-/** Shows a mistake, or the good form at the same place. Without a mistake the whole body is shown. */
-function show(next: Mistake | null, bad: boolean) {
-  mistake = next
-  wrong = Boolean(next) && bad
-  player.compare(mistake, wrong)
-  press()
-}
-
-function press() {
-  ;[...$('muscles').children].forEach((b, i) => b.setAttribute('aria-pressed', String(muscle === i + 1)))
-  ;[...$('mistakes').children].forEach((b, i) => {
-    b.setAttribute('aria-pressed', String(mistake?.id === current!.mistakes[i].id))
-    b.classList.toggle('good', !wrong)
-  })
-  for (const b of document.querySelectorAll<HTMLElement>('[data-form]')) {
-    b.setAttribute('aria-pressed', String((b.dataset.form === 'wrong') === wrong))
-  }
-  for (const b of document.querySelectorAll<HTMLElement>('[data-sex]')) {
-    b.setAttribute('aria-pressed', String(b.dataset.sex === sex))
-  }
-  $('play').textContent = player.playing ? 'Pause' : 'Play'
-}
-
-async function open() {
-  const [id, body] = location.hash.slice(1).split('/')
-  const next = exercises.find((e) => e.id === id) ?? exercises[0]
-  sex = body === 'female' ? 'female' : 'male'
-  current = next
-  muscle = 0
-  mistake = null
-  wrong = false
-  $('forms').hidden = !next.mistakes.length
-  document.title = `${next.name} · TalktoFit 3D Exercises`
-  $('name').textContent = next.name
-  $('muscles').replaceChildren(...next.muscles.map((m, i) => chip(m.name, () => pickMuscle(muscle === i + 1 ? 0 : i + 1))))
-  $('mistakes').replaceChildren(...next.mistakes.map((m) => chip(m.label, () => (mistake?.id === m.id && wrong ? show(null, false) : show(m, true)))))
-  time.max = String(next.frames - 1)
-  mark()
-  press()
-  say('')
+async function open(e: Exercise) {
+  current = e
+  $('viewer').hidden = false
+  $('name').textContent = e.name
+  $('stage').hidden = Boolean(e.custom)
+  for (const id of ['play', 'slow', 'sex']) $(id).hidden = Boolean(e.custom)
+  $('mistakes').replaceChildren()
+  scrollTo(0, 0)
+  if (e.custom) return player?.pause()
   try {
-    await player.load(next.id, sex, next.muscles.map((m) => m.share))
-  } catch (error) {
-    if (current !== next || (error instanceof DOMException && error.name === 'AbortError')) return
-    console.error(error)
-    say('This exercise could not be loaded. Check your connection and try again.')
+    player ??= new ExercisePlayer($<HTMLCanvasElement>('stage'), { data: import.meta.env.BASE_URL })
+    await player.load(e.id, sex, e.muscles.map((m) => m.share))
+    if (current !== e) return
+    player.play()
+    $('play').textContent = 'Pause'
+    const show = (m: Mistake | null, b: HTMLElement) => {
+      player?.compare(m, true)
+      for (const x of $('mistakes').children) x.setAttribute('aria-pressed', String(x === b))
+    }
+    const good: HTMLElement = button('Correct form', () => show(null, good))
+    $('mistakes').append(good, ...e.mistakes.map((m) => { const b: HTMLElement = button(m.label, () => show(m, b)); return b }))
+  } catch {
+    $('name').textContent = `${e.name}: 3D view could not load. Check your connection.`
   }
 }
 
-function go(id: string) {
-  location.hash = `${id}/${sex}`
+function addCustom() {
+  const name = prompt('Exercise name')?.trim()
+  if (!name) return
+  const muscle = prompt('Main muscle (optional)')?.trim()
+  data.custom.push({ id: `c${Date.now()}`, name, muscles: muscle ? [{ name: muscle, share: 1 }] : [], mistakes: [], custom: true })
+  save(); drawList()
 }
 
-function mark() {
-  $('list').querySelector('[aria-current]')?.removeAttribute('aria-current')
-  const link = $('list').querySelector(`[data-id="${current?.id}"]`)
-  link?.setAttribute('aria-current', 'true')
-  link?.scrollIntoView({ block: 'nearest' })
-}
-
-function list() {
-  const words = search.value.toLowerCase().split(/\s+/)
-  shown = exercises.filter(
-    (e) => words.every((w) => e.name.toLowerCase().includes(w)) && (!filter.value || e.muscles.some((m) => m.name === filter.value)),
-  )
-  $('count').textContent = shown.length === 1 ? '1 exercise' : `${shown.length} exercises`
-  $('list').replaceChildren(
-    ...shown.map((e) => {
-      const item = document.createElement('li')
-      const link = document.createElement('a')
-      link.href = `#${e.id}/${sex}`
-      link.dataset.id = e.id
-      link.textContent = e.name
-      link.onclick = (event) => {
-        if (event.metaKey || event.ctrlKey) return
-        event.preventDefault()
-        go(e.id)
-      }
-      item.append(link)
-      return item
-    }),
-  )
-  mark()
-}
-
-function step(by: number) {
-  if (!shown.length) return
-  const at = shown.findIndex((e) => e.id === current?.id)
-  go(shown[at < 0 ? 0 : (at + by + shown.length) % shown.length].id)
-}
-
-function toggle() {
-  if (player.playing) player.pause()
-  else player.play()
-  press()
-}
-
-$('previous').onclick = () => step(-1)
-$('next').onclick = () => step(1)
-$('play').onclick = toggle
-time.oninput = () => {
-  player.pause()
-  player.seek(Number(time.value))
-  press()
-}
-$<HTMLSelectElement>('speed').onchange = (e) => (player.speed = Number((e.target as HTMLSelectElement).value))
-search.oninput = filter.onchange = list
-for (const b of document.querySelectorAll<HTMLElement>('[data-sex]')) {
-  b.onclick = () => (location.hash = `${current?.id}/${b.dataset.sex}`)
-}
-for (const b of document.querySelectorAll<HTMLElement>('[data-form]')) {
-  // A second click on the good form goes back to the whole body.
-  b.onclick = () => (b.dataset.form === 'wrong' ? show(mistake ?? current!.mistakes[0], true) : show(wrong ? mistake : null, false))
-}
-addEventListener('hashchange', open)
-addEventListener('keydown', (e) => {
-  if (e.target !== document.body) return
-  if (e.key === ' ') {
-    e.preventDefault()
-    toggle()
-  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-    player.pause()
-    player.seek(player.frame + (e.key === 'ArrowLeft' ? -1 : 1))
-    press()
+function drawClients() {
+  const box = $('cl')
+  if (!client) {
+    const add = button('Add client', () => {
+      const name = prompt('Client name')?.trim()
+      if (name) { data.clients.push({ id: `p${Date.now()}`, name, log: [] }); save(); drawClients() }
+    }, 'main')
+    const file = el('input', '', { type: 'file', accept: '.json' })
+    file.onchange = async () => {
+      try {
+        const next = JSON.parse(await file.files![0].text()) as Data
+        if (!Array.isArray(next.clients) || !Array.isArray(next.custom)) throw new Error()
+        if (confirm('Replace all data on this phone with the backup?')) { data = next; save(); drawClients(); drawList() }
+      } catch { alert('This is not a PrimeAthletix backup file.') }
+    }
+    const backup = button('Download backup', () => {
+      el('a', '', { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' })), download: `primeathletix-${today()}.json` }).click()
+    })
+    box.replaceChildren(row('row', add), ...data.clients.map((c) => row('row', button(c.name, () => { client = c; drawClients() }))),
+      el('h3', 'Backup'), row('row', backup), el('p', 'Restore from a backup:'), file)
+    return
   }
+  const c = client
+  const date = el('input', '', { type: 'date', value: today() })
+  const pick = el('select')
+  pick.append(...all().map((e) => el('option', e.name, { selected: e === current })))
+  const add = button('Add exercise', () => {
+    const last = c.log.find((x) => x.name === pick.value)
+    c.log.unshift({ date: date.value || today(), name: pick.value, sets: last ? last.sets.map((s) => ({ ...s })) : [{ reps: '', load: '', rpe: '' }] })
+    save(); drawClients()
+  }, 'main')
+  const cards = [...c.log].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => {
+    const total = el('p')
+    const sum = () => { total.textContent = `Volume load: ${entry.sets.reduce((t, s) => t + (+s.reps || 0) * (+s.load || 0), 0)} kg` }
+    const sets = entry.sets.map((s, i) => {
+      const inputs = (['reps', 'load', 'rpe'] as const).map((k) => {
+        const input = el('input', '', { value: s[k], placeholder: k === 'load' ? 'kg' : k === 'rpe' ? 'RPE' : 'reps', inputMode: 'decimal', ariaLabel: k })
+        input.oninput = () => { s[k] = input.value.replace(',', '.'); save(); sum() }
+        return input
+      })
+      return row('set', String(i + 1), ...inputs, button('✕', () => { entry.sets.splice(i, 1); save(); drawClients() }))
+    })
+    sum()
+    return row('card', el('h3', entry.name), el('p', entry.date), ...sets, total, row('row',
+      button('Add set', () => { entry.sets.push({ ...(entry.sets.at(-1) ?? { reps: '', load: '', rpe: '' }) }); save(); drawClients() }),
+      button('Delete', () => { if (confirm('Delete this exercise?')) { c.log.splice(c.log.indexOf(entry), 1); save(); drawClients() } })))
+  })
+  box.replaceChildren(row('row', button('All clients', () => { client = undefined; drawClients() }), button('Delete client', () => {
+    if (confirm(`Delete ${c.name} and all their workouts?`)) { data.clients.splice(data.clients.indexOf(c), 1); client = undefined; save(); drawClients() }
+  })), el('h2', c.name), date, row('row', pick), row('row', add), ...cards)
+}
+
+for (const b of document.querySelectorAll<HTMLElement>('[data-tab]')) b.onclick = () => tab(b.dataset.tab!)
+$('search').oninput = drawList
+$('muscle').onchange = drawList
+$('custom').onclick = addCustom
+$('close').onclick = () => { $('viewer').hidden = true; player?.pause() }
+$('log').onclick = () => tab('cl')
+$('play').onclick = () => { if (!player) return; if (player.playing) player.pause(); else player.play(); $('play').textContent = player.playing ? 'Pause' : 'Play' }
+$('slow').onclick = () => { if (!player) return; player.speed = player.speed === 1 ? 0.5 : 1; $('slow').setAttribute('aria-pressed', String(player.speed !== 1)) }
+$('sex').onclick = () => { sex = sex === 'male' ? 'female' : 'male'; $('sex').textContent = sex === 'male' ? 'Female body' : 'Male body'; if (current) void open(current) }
+
+tab('ex')
+drawList()
+void fetch(`${import.meta.env.BASE_URL}catalog.json`).then((r) => r.json()).then((list: Exercise[]) => {
+  library = list
+  $('muscle').append(...[...new Set(list.flatMap((e) => e.muscles.map((m) => m.name)))].sort().map((m) => el('option', m)))
+  drawList()
 })
-
-fetch(`${import.meta.env.BASE_URL}catalog.json`)
-  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-  .then((all: Exercise[]) => {
-    exercises = all
-    for (const name of [...new Set(all.flatMap((e) => e.muscles.map((m) => m.name)))].sort()) filter.add(new Option(name))
-    list()
-    return open()
-  })
-  .catch((error) => {
-    console.error(error)
-    say('The exercise list could not be loaded.')
-  })
+if ('serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js')
